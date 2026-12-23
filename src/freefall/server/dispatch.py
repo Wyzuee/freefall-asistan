@@ -261,7 +261,13 @@ def scripted(spec: str | None) -> bool:
 
 class WireSink(Executor):
     def __init__(self, session, scripted=False):
-        super().__init__(DryRunBackend(), session.clock)
+        live_local = bool(getattr(session, "live_local", False))
+        if live_local:
+            from ..act.backend import make_input_backend
+
+            super().__init__(make_input_backend(True), session.clock, live=True)
+        else:
+            super().__init__(DryRunBackend(), session.clock)
         self.s = session
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted

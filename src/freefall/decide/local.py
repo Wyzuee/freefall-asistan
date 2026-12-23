@@ -210,8 +210,30 @@ def risky(text: str) -> bool:
     return False
 
 
+# Turkish/hands-free voice: command verbs and question words.
+TURKISH_IMPERATIVE = re.compile(
+    r"\b(aç|açın|açar mısın|açsana|kapat|kapatın|kapatır mısın|yaz|yazın|yazar mısın|yazsana|"
+    r"tıkla|tıklayın|tıklar mısın|bas|basın|ara|arayın|arar mısın|bul|bulun|bulur musun|"
+    r"göster|gösterin|git|gidin|gider misin|çevir|kaydır|kaydırın|oku|okur musun|anlat|anlatır mısın|"
+    r"söyle|söyler misin|dinle|başlat|durdur|dur|ekle|sil|kopyala|yapıştır|yenile|seç|değiştir|"
+    r"doldur|gönder|kaydet|indir|yükle|izle|oynat|bekle|geç|gel|çek|kaldır|büyüt|küçült|"
+    r"duraklat|devam et|tekrar et|tekrarla|bak|kontrol et|düzelt|çöz|hesapla|tercüme et|özetle|"
+    r"listele|oluştur|hazırla|düzenle|taşı|kilitle|lütfen|freefall|asistan)\b",
+    re.I,
+)
+TURKISH_QUESTION = re.compile(
+    r"\b(ne var|ne yapıyorsun|nedir|nerede|nasıl|hangi|kim|kaç|neler|ne oldu|ne görüyorsun)\b", re.I
+)
+
+
 def imperative(text: str) -> bool:
-    return bool(IMPERATIVE.search(text) or IMPERATIVE_I18N.search(text) or IMPERATIVE_I18N_PLAIN.search(text))
+    return bool(
+        IMPERATIVE.search(text)
+        or IMPERATIVE_I18N.search(text)
+        or IMPERATIVE_I18N_PLAIN.search(text)
+        or TURKISH_IMPERATIVE.search(text)
+        or TURKISH_QUESTION.search(text)
+    )
 
 
 def risk_level(text: str, levels: int = 5) -> float:
@@ -237,6 +259,10 @@ class LocalDecider:
             if q.kind == "predicate":
                 if q.name == "addressed_to_agent":
                     a.probability = 0.85 if imperative(text) else 0.3
+                elif q.name == "intent_complete":
+                    # A partial that already carries a clear command can start
+                    # early; otherwise wait for the final transcript.
+                    a.probability = 0.9 if imperative(text) else 0.2
                 elif q.name == "needs_replan":
                     a.probability = 0.1
                 else:

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import os
 import struct
 import sys
 import time
@@ -262,6 +263,10 @@ class Session:
     def __init__(self, cfg, ws=None, task_ids=None):
         self.ws = ws
         self.local = ws is None
+        # Local (MCP) brain: opt-in to injecting real input on this computer.
+        # Off unless the user sets FREEFALL_LOCAL_LIVE=1 in the MCP server's
+        # environment; otherwise the local session stays dry-run only.
+        self.live_local = self.local and os.environ.get("FREEFALL_LOCAL_LIVE") == "1"
         self.cfg = cfg
         self.id = "s_" + uuid.uuid4().hex
         self.clock = SessionClock()
@@ -271,8 +276,8 @@ class Session:
         # id is never reused after a reconnect (public #1039).
         self.tasks = TaskStore(next_id=task_ids)
         self.mode = "dry-run"
-        self.modes = {"dry-run"}
-        self.consent = False
+        self.modes = set(MODES) if self.live_local else {"dry-run"}
+        self.consent = self.live_local
         self._publish_lock = asyncio.Lock()
         self._published_tasks: dict[int, tuple[str, bool, bool]] = {}
         self._last_note_id = 0
@@ -1058,24 +1063,39 @@ class Session:
         return b
 
     @property
+    def history_ttl(self):
+        """How long an earlier task stays context: half an hour by default,
+        longer for the local (MCP/GUI) session, which keeps the conversation
+        going across many requests ("also do this", "now go to ...")."""
+        return 3 * 3600 if getattr(self, "live_local", False) else HISTORY_TTL_S
+
+    @property
+    def history_limit(self):
+        return 12 if getattr(self, "live_local", False) else TASK_HISTORY
+
+    @property
     def history(self):
         """(request, result, from_user) of earlier tasks that still count:
         none with Memory off, none from another mode, none older than
-        HISTORY_TTL_S. Whatever no longer counts is dropped for good."""
+        history_ttl. Whatever no longer counts is dropped for good. The local
+        live session (GUI/MCP) keeps its history without needing memory.set."""
         now = self.clock.now()
-        if not self.memory:
+        keep = bool(self.memory) or getattr(self, "live_local", False)
+        if not keep:
             self._history.clear()
-        self._history = [h for h in self._history if h[1] == self.mode and now - h[0] <= HISTORY_TTL_S]
+        ttl = self.history_ttl
+        self._history = [h for h in self._history if h[1] == self.mode and now - h[0] <= ttl]
         return [(q, a, user) for _, _, q, a, user in self._history]
 
     def remember(self, t, outcome):
-        """Keep a finished acting task for follow-ups, only while Memory is on."""
-        if not self.memory:
+        """Keep a finished acting task for follow-ups (always for the local
+        live session; otherwise only while Memory is on)."""
+        if not self.memory and not getattr(self, "live_local", False):
             self._history.clear()
             return
         _ = self.history  # expire first
         self._history.append((self.clock.now(), self.mode, t.title[:300], outcome[:400], t.id in self.user_tasks))
-        del self._history[:-TASK_HISTORY]
+        del self._history[: -self.history_limit]
 
     def turn_busy(self):
         """True while a planner task or a Live `act` owns the single turn."""
