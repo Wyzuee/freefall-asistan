@@ -108,6 +108,31 @@ def resolve(require_image: bool = True) -> dict:
     label = f"{pid}/{mid}" if pid and mid else "bilinmiyor"
 
     def fallback(note: str) -> dict:
+        # Ekran işleri için en hızlı + görsel destekli: Gemini Flash Lite
+        # (anahtar varsa). Yoksa evren DeepSeek V4.1 Flash.
+        gkey = (os.environ.get("GEMINI_API_KEY") or "").strip()
+        if not gkey and os.name == "nt":
+            try:
+                import winreg
+
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+                    v, _t = winreg.QueryValueEx(k, "GEMINI_API_KEY")
+                    gkey = str(v).strip()
+            except Exception:
+                pass
+        if gkey:
+            return {
+                "provider_id": "gemini",
+                "model_id": "gemini-3.5-flash-lite",
+                "label": "gemini/gemini-3.5-flash-lite",
+                "active": label,
+                "spec": "gemini:gemini-3.5-flash-lite",
+                "base_url": "",
+                "key": gkey,
+                "image": True,
+                "fallback": True,
+                "note": note,
+            }
         key = _secret("evren-api-key.txt") or os.environ.get("EVREN_API_KEY", "")
         return {
             "provider_id": "evren",

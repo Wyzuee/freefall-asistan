@@ -2,12 +2,14 @@
 
 Her aday şu alanları taşır:
   label      gösterim adı
-  spec       Freefall provider spec'i (ör. "openai-compatible:deepseek-v4.1-flash")
+  spec       Freefall provider spec'i (ör. "gemini:gemini-3.5-flash-lite")
   base_url   openai-compatible sağlayıcı adresi (gerekiyorsa)
   key        API anahtarı (ortam değişkeninden / secrets dosyasından)
-  vendor     "openai-compatible" | "gemini" | "openrouter" ...
+  vendor     "openai-compatible" | "gemini" | "openrouter"
 
-Ekran görüntüsü gönderildiği için adayların görüntü desteği olmalıdır.
+Ekran görüntüsü gönderildiği için tüm adaylar görüntü (image) desteklidir.
+Varsayılan sıralama: en hızlı ve ekran okumada en isabetli olan Gemini 3.5
+Flash Lite başta; ardından OpenCode'da aktif model, evren, NVIDIA, OpenRouter.
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ import re
 from pathlib import Path
 
 SECRETS = Path.home() / ".config" / "opencode" / "secrets"
+GEMINI_LABEL = "gemini/gemini-3.5-flash-lite"
+GEMINI_SPEC = "gemini:gemini-3.5-flash-lite"
 
 
 def _secret(name: str, env: str) -> str:
@@ -46,8 +50,21 @@ def _env_key(env: str) -> str:
     return ""
 
 
+def _from_active(active: dict | None) -> dict | None:
+    if not active or not active.get("spec"):
+        return None
+    spec = active["spec"]
+    return {
+        "label": active.get("label") or spec,
+        "spec": spec,
+        "base_url": active.get("base_url", ""),
+        "key": active.get("key", ""),
+        "vendor": "openai-compatible" if spec.startswith("openai-compatible:") else spec.split(":", 1)[0],
+    }
+
+
 def candidates(active: dict | None = None) -> list[dict]:
-    """Sıralı yedek model adayları (görüntü destekli). Tekrarlar ayıklanır."""
+    """Öncelik sırasına göre yedek model adayları (görüntü destekli). Tekrarlar ayıklanır."""
     out: list[dict] = []
 
     def add(c: dict | None) -> None:
@@ -57,17 +74,23 @@ def candidates(active: dict | None = None) -> list[dict]:
             return
         out.append(c)
 
-    if active:
+    # 1) Gemini Flash Lite: en hızlı ilk token + ekran okumada yüksek isabet
+    gemini_key = _env_key("GEMINI_API_KEY")
+    if gemini_key:
         add(
             {
-                "label": active.get("label", active.get("spec", "")),
-                "spec": active["spec"],
-                "base_url": active.get("base_url", ""),
-                "key": active.get("key", ""),
-                "vendor": "openai-compatible" if active["spec"].startswith("openai-compatible:") else active["spec"].split(":", 1)[0],
+                "label": GEMINI_LABEL,
+                "spec": GEMINI_SPEC,
+                "base_url": "",
+                "key": gemini_key,
+                "vendor": "gemini",
             }
         )
 
+    # 2) OpenCode'da aktif model (görüntü destekliyse)
+    add(_from_active(active))
+
+    # 3) evren DeepSeek V4.1 Flash (görüntü destekli)
     evren_key = _secret("evren-api-key.txt", "EVREN_API_KEY")
     if evren_key:
         add(
@@ -80,18 +103,7 @@ def candidates(active: dict | None = None) -> list[dict]:
             }
         )
 
-    gemini_key = _env_key("GEMINI_API_KEY")
-    if gemini_key:
-        add(
-            {
-                "label": "gemini/gemini-3.5-flash-lite",
-                "spec": "gemini:gemini-3.5-flash-lite",
-                "base_url": "",
-                "key": gemini_key,
-                "vendor": "gemini",
-            }
-        )
-
+    # 4) NVIDIA Nemotron (görüntü destekli)
     nvidia_key = _secret("nvidia-api-key.txt", "NVIDIA_API_KEY") or _env_key("NVIDIA_API_KEY")
     if nvidia_key:
         add(
@@ -104,6 +116,7 @@ def candidates(active: dict | None = None) -> list[dict]:
             }
         )
 
+    # 5) OpenRouter (görüntü destekli)
     openrouter_key = _env_key("OPENROUTER_API_KEY")
     if openrouter_key:
         add(
@@ -131,8 +144,6 @@ def apply_candidate(cfg, cand: dict) -> None:
     elif vendor == "gemini":
         if cand.get("key"):
             os.environ["GEMINI_API_KEY"] = cand["key"]
-        else:
-            cfg.base_urls.pop("gemini", None)
     elif vendor == "openrouter":
         if cand.get("key"):
             os.environ["OPENROUTER_API_KEY"] = cand["key"]
